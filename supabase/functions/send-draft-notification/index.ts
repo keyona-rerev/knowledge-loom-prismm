@@ -73,12 +73,7 @@ serve(async (req) => {
     // Get draft - verify it belongs to the authenticated user
     const { data: draft, error: draftError } = await supabaseClient
       .from("drafts")
-      .select(`
-        *,
-        profiles (
-          email
-        )
-      `)
+      .select("*")
       .eq("id", draftId)
       .eq("user_id", userId)
       .single();
@@ -91,6 +86,15 @@ serve(async (req) => {
       );
     }
 
+    // The profiles table has no email column (the old drafts->profiles embed
+    // failed with PGRST200 and made every notification 404). Email lives in
+    // auth; look it up best-effort, for the log/response only. Never blocks the record.
+    let ownerEmail: string | null = null;
+    try {
+      const { data: u } = await supabaseClient.auth.admin.getUserById(userId);
+      ownerEmail = u?.user?.email ?? null;
+    } catch (_e) { ownerEmail = null; }
+
     // Get pending count
     const { count: pendingCount } = await supabaseClient
       .from("drafts")
@@ -99,7 +103,7 @@ serve(async (req) => {
       .eq("approval_status", "pending");
 
     // In a real implementation, send actual email here
-    console.log('📧 Would send email to:', draft.profiles?.email, {
+    console.log('📧 Would send email to:', ownerEmail, {
       draftTitle: draft.title,
       pendingCount,
       draftId: draft.id
@@ -127,7 +131,7 @@ serve(async (req) => {
       JSON.stringify({ 
         success: true, 
         message: "Notification processed",
-        email: draft.profiles?.email,
+        email: ownerEmail,
         pendingCount 
       }),
       {
@@ -146,4 +150,5 @@ serve(async (req) => {
     );
   }
 });
+
 

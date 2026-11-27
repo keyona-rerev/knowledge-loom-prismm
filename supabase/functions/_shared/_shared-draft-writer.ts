@@ -61,6 +61,7 @@ export interface WriteResult {
   parentTitle: string | null;
   parentBody: string | null;
   parentInserted: boolean;
+  notifyFailures: string[];          // per-new-draft notification failure reasons (N1)
 }
 
 // Inserts drafts with the SAME field shapes as the in-app path, then the SAME
@@ -72,6 +73,7 @@ export async function writeDraftsFromSnapshot(
 ): Promise<WriteResult> {
   const draftIds: string[] = [];
   const insertedIds: string[] = [];
+  const notifyFailures: string[] = [];
   let parentInserted = false;
   let parentDraftId: string | null = null, parentTitle: string | null = null, parentBody: string | null = null;
 
@@ -144,7 +146,10 @@ export async function writeDraftsFromSnapshot(
     // Side effect 4: notification per NEW draft, inline with its insert, so a
     // crash on a later item can't strand an inserted draft un-notified, and a
     // recovery run never re-notifies (fire-and-forget, as in the app path).
-    await db.notify(draft.id).catch(() => {});
+    // N1: keep fire-and-forget (completion never fails on notify), but record
+    // the failure reason instead of swallowing it, so it surfaces on the job.
+    const notifyErr = await db.notify(draft.id);
+    if (notifyErr) notifyFailures.push(`${draft.id}: ${notifyErr}`);
   }
 
   // Side effect 3: advance source rotation once per run that produced a NEW
@@ -156,5 +161,6 @@ export async function writeDraftsFromSnapshot(
     }
   }
 
-  return { draftIds, insertedIds, parentDraftId, parentTitle, parentBody, parentInserted };
+  return { draftIds, insertedIds, parentDraftId, parentTitle, parentBody, parentInserted, notifyFailures };
 }
+

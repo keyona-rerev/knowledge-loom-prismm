@@ -67,11 +67,19 @@ export function makeDb(supabase: any): Db {
     },
     async notify(draftId) {
       // Bounded (S1): a hung notification function must not eat the 10-minute
-      // completing window. Notification is fire-and-forget by design.
-      await Promise.race([
-        supabase.functions.invoke("send-draft-notification", { body: { draftId } }),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("notify timeout")), 10000)),
-      ]);
+      // completing window. Notification stays fire-and-forget, but failures are
+      // now returned instead of vanishing silently (N1): invoke() resolves
+      // {error} on non-2xx WITHOUT throwing, so it must be checked explicitly.
+      try {
+        const res = await Promise.race([
+          supabase.functions.invoke("send-draft-notification", { body: { draftId } }),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("notify timeout")), 10000)),
+        ]);
+        if (res?.error) return `invoke error: ${res.error.message ?? JSON.stringify(res.error)}`;
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
     },
     async getDraft(id) {
       const { data } = await supabase.from("drafts").select("id, user_id, title, body, seed_insight, platform").eq("id", id).maybeSingle();
@@ -125,3 +133,4 @@ export function makeDb(supabase: any): Db {
     },
   };
 }
+

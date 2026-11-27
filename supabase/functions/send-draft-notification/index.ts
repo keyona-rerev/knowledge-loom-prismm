@@ -47,6 +47,7 @@ serve(async (req) => {
     if (serviceRoleKey && token === serviceRoleKey) {
       const { data: owner } = await supabaseClient.from("drafts").select("user_id").eq("id", draftId).single();
       if (!owner?.user_id) {
+        console.error("Service-role invoke: draft not found:", draftId);
         return new Response(
           JSON.stringify({ error: "Draft not found" }),
           { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -104,8 +105,9 @@ serve(async (req) => {
       draftId: draft.id
     });
 
-    // Log the notification
-    await supabaseClient
+    // Log the notification. N1: check the insert error - previously an
+    // unchecked failure returned success to the caller while recording nothing.
+    const { error: notifErr } = await supabaseClient
       .from("email_notifications")
       .insert({
         user_id: userId,
@@ -113,6 +115,13 @@ serve(async (req) => {
         type: "draft_ready",
         sent_at: new Date().toISOString()
       });
+    if (notifErr) {
+      console.error("email_notifications insert failed:", notifErr.message);
+      return new Response(
+        JSON.stringify({ error: `email_notifications insert failed: ${notifErr.message}` }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     return new Response(
       JSON.stringify({ 
@@ -137,3 +146,4 @@ serve(async (req) => {
     );
   }
 });
+

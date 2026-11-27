@@ -21,7 +21,8 @@ export interface Db {
   updateSeed(id: string, fields: Record<string, unknown>): Promise<void>;
   updateCard(id: string, fields: Record<string, unknown>): Promise<void>;
   recentDrafts(userId: string, sinceIso: string): Promise<NoveltyWindowRow[]>;
-  notify(draftId: string): Promise<void>;
+  // N1: null = notification ok; string = failure reason (fire-and-forget, never throws).
+  notify(draftId: string): Promise<string | null>;
   // draft_visuals + drafts access for visual jobs (visual-logic.ts)
   getDraft(id: string): Promise<any | null>;
   findGeneratingVisual(draftId: string): Promise<any | null>;
@@ -277,15 +278,20 @@ export async function completeJob(db: Db, args: {
   const recoveredCount = result.draftIds.length - result.insertedIds.length;
   const recoveryNote = recoveredCount > 0
     ? `recovered; side effects skipped for ${recoveredCount} pre-existing row(s)` : null;
+  // N1: notification failures are non-fatal by design (drafts stay valid), but
+  // must not be silent - surface them through the same visible last_error field.
+  const notifyNote = result.notifyFailures?.length
+    ? `notification failed for ${result.notifyFailures.length} draft(s): ${result.notifyFailures.join("; ")}` : null;
 
   // Final transition is a checked CAS: if the row is no longer 'completing'
   // (e.g. a sweep raced us), report 409 instead of claiming success (R1).
   const done = await db.updateJobWhere(args.jobId, { status: "completing" },
     { status: "completed", draft_id: result.draftIds[0] ?? null,
       run_url: args.runUrl ?? null, completion_token_hash: null,
-      last_error: recoveryNote, updated_at: new Date().toISOString() });
+      last_error: [recoveryNote, notifyNote].filter(Boolean).join(" | ") || null,
+      updated_at: new Date().toISOString() });
   if (!done) return { status: 409, body: { error: "job state changed during completion" } };
-  return { status: 200, body: { success: true, draftIds: result.draftIds, childJobId, recovered: recoveredCount > 0 } };
+  return { status: 200, body: { success: true, draftIds: result.draftIds, childJobId, recovered: recoveredCount > 0, notifyFailures: result.notifyFailures ?? [] } };
 }
 
 // ---------------------------------------------------------------------------
@@ -422,3 +428,4 @@ export async function markDispatched(db: Db, jobId: string, now?: Date): Promise
 export function isUniqueViolation(e: unknown): boolean {
   return (e as { code?: string })?.code === "23505";
 }
+
